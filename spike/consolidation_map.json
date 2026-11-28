@@ -1,0 +1,91 @@
+{
+ "groups": {
+  "canvas_courses": {
+   "list": "list_courses",
+   "get": "get_course_details",
+   "overview": "get_course_content_overview",
+   "syllabus": "get_syllabus"
+  },
+  "canvas_assignments": {
+   "list": "list_assignments",
+   "get": "get_assignment_details",
+   "analytics": "get_assignment_analytics",
+   "peer_reviews": "list_peer_reviews"
+  },
+  "canvas_submissions": {
+   "list": "list_submissions",
+   "get": "get_student_submission"
+  },
+  "canvas_rubrics": {
+   "list": "list_rubrics",
+   "get": "get_rubric",
+   "assessment": "get_rubric_assessment"
+  },
+  "canvas_discussions": {
+   "topics": "list_discussion_topics",
+   "announcements": "list_announcements",
+   "group_topics": "list_group_discussion_topics",
+   "topic": "get_discussion_topic_details",
+   "entries": "list_discussion_entries",
+   "entry": "get_discussion_entry_details",
+   "thread": "get_discussion_with_replies"
+  },
+  "canvas_pages": {
+   "list": "list_pages",
+   "get": "get_page_details",
+   "content": "get_page_content",
+   "front_page": "get_front_page"
+  },
+  "canvas_modules": {
+   "list": "list_modules",
+   "items": "list_module_items",
+   "structure": "get_course_structure"
+  },
+  "canvas_files": {
+   "list": "list_course_files",
+   "read": "read_course_file"
+  },
+  "canvas_people": {
+   "my_profile": "get_my_profile",
+   "my_enrollments": "get_my_enrollments",
+   "check_enrollment": "check_enrollment"
+  }
+ },
+ "dropped": [
+  "search_canvas_tools"
+ ],
+ "kept_writes": [
+  "add_module_item",
+  "assign_peer_review",
+  "associate_rubric",
+  "bulk_delete_announcements",
+  "bulk_grade_submissions",
+  "bulk_update_pages",
+  "create_announcement",
+  "create_assignment",
+  "create_discussion_topic",
+  "create_module",
+  "create_page",
+  "create_rubric",
+  "create_rubric_from_csv",
+  "delete_announcement_with_confirmation",
+  "delete_announcements_by_criteria",
+  "delete_assignment_with_confirmation",
+  "delete_module",
+  "delete_module_item",
+  "delete_page",
+  "download_course_file",
+  "edit_page_content",
+  "grade_with_rubric",
+  "post_discussion_entry",
+  "reply_to_discussion_entry",
+  "update_assignment",
+  "update_discussion_topic",
+  "update_module",
+  "update_module_item",
+  "update_page_settings",
+  "update_rubric",
+  "update_syllabus",
+  "upload_course_file"
+ ]
+}

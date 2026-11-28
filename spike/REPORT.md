@@ -192,3 +192,47 @@ venv/bin/python classify.py step2_junit.xml
 `venv_base`, `venv_s1`, `venv_s2`, `venv_min`, `venv_min2` are clean non-editable installs of
 each build; `min/` and `min2/` are scratch copies with the unused modules deleted; `base/` is a
 pristine v1.19.0 worktree. All of these are untracked.
+
+## Addendum: consolidating the 65 named tools (estimate)
+
+Script: `spike/consolidate.py`; mapping written to `spike/consolidation_map.json`. Nothing was
+implemented: the merged tools are constructed schemas (union of the original parameters plus an
+`action` enum), measured with the same bytes/4 method. [M] for the schema arithmetic, [E] for
+what a real implementation's docstrings would end up costing.
+
+Of the 65 step-1 tools, 33 are reads (6,946 tokens) and 32 are writes (12,218 tokens). The
+writes are 64% of the list, so merging reads can remove at most about a third of it.
+
+| Merged read tool | Actions (original tools) | Before | Merged, original docstrings | Merged, condensed |
+|---|---|---|---|---|
+| `canvas_courses` | list, get, overview, syllabus | 738 | 544 | 401 |
+| `canvas_assignments` | list, get, analytics, peer_reviews | 648 | 321 | 262 |
+| `canvas_submissions` | list, get | 601 | 525 | 283 |
+| `canvas_rubrics` | list, get, assessment | 525 | 338 | 272 |
+| `canvas_discussions` | topics, announcements, group_topics, topic, entries, entry, thread | 1,929 | 1,001 | 579 |
+| `canvas_pages` | list, get, content, front_page | 717 | 457 | 281 |
+| `canvas_modules` | list, items, structure | 451 | 310 | 280 |
+| `canvas_files` | list, read | 457 | 390 | 300 |
+| `canvas_people` | my_profile, my_enrollments, check_enrollment | 684 | 626 | 358 |
+
+`search_canvas_tools` is dropped. All 32 write tools stay as they are.
+
+| | Tools | All writes on | Read-only default |
+|---|---|---|---|
+| Step 1 today | 65 | 19,400 | 7,025 |
+| Reads merged, original docstrings kept | 41 | 16,977 (-12%) | 4,601 (-35%) |
+| Reads merged, docstrings condensed | 41 | 15,478 (-20%) | 3,102 (-56%) |
+
+Totals include server instructions (239 tokens with writes on, 79 read-only), assumed unchanged.
+
+What a merged read tool would trip, read in the test sources and not run:
+- `test_tool_metadata::test_tool_manifest_matches_registry_exactly` (`tools/TOOL_MANIFEST.json`
+  names all 33), plus its per-tool checks for `list_courses` parameter descriptions and
+  large-result declarations.
+- `core/tool_policy.TOOL_EFFECTS` and `core/untrusted_content.READ_TOOL_CONTENT_POLICIES`, both
+  keyed by tool name, and `test_untrusted_content_registry`, which greps the registered
+  function's own source for its named fence guard. A dispatcher that delegates would fail it.
+- `test_path_param_sweep::test_every_case_is_exercised`: every `*_id` parameter must reach a
+  request when given a clean value. In a merged tool most ids are unused by any one action.
+- `test_role_filtering` (names 25 of the 33) and 34 of 114 test files overall, 433 references.
+- Outside tests: README (19 names), AGENTS.md (28) and 14 skill and doc files.
