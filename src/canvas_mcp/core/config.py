@@ -14,6 +14,10 @@ load_dotenv()
 _INVALID_INT_ENV_VARS: dict[str, str] = {}
 _INVALID_FLOAT_ENV_VARS: dict[str, str] = {}
 
+# SPIKE: kept empty so registry-wide tests/tools that iterate it still import.
+STUDENT_WRITE_TOOL_NAMES: frozenset[str] = frozenset()
+
+
 def _normalize_canvas_url(raw: str) -> str:
     """Normalize ``CANVAS_API_URL`` to the canonical ``…/api/v1`` form.
 
