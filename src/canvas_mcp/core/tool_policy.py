@@ -57,6 +57,9 @@ class Effect(StrEnum):
 
 
 TOOL_EFFECTS: dict[str, Effect] = {
+    "canvas_read": Effect.READ,
+    "canvas_prepare_write": Effect.READ,
+    "canvas_apply_write": Effect.CANVAS_WRITE,
     # --- READ (72) ---
     "check_enrollment": Effect.READ,
     "get_assignment_analytics": Effect.READ,

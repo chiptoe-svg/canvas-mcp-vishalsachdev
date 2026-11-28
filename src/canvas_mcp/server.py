@@ -9,6 +9,7 @@ hooks below ("canvas_mcp.tools" and "canvas_mcp.transports").
 
 import argparse
 import asyncio
+import os
 import sys
 from collections.abc import Callable
 from importlib.metadata import entry_points
@@ -36,6 +37,7 @@ from .tools import (
     register_educator_module_tools,
     register_educator_page_crud_tools,
     register_enrollment_tools,
+    register_generic_tools,
     register_page_tools,
     register_rubric_tools,
     register_self_identity_tools,
@@ -65,6 +67,12 @@ def register_all_tools(mcp: FastMCP, role: str = "educator") -> None:
     """Register the educator core tools, then any installed optional tool sets."""
     log_info(f"Registering Canvas MCP tools (role: {role})...")
     install_tool_result_contract(mcp)
+
+    register_generic_tools(mcp)
+    if os.getenv("SPIKE_MINIMAL") == "1":  # generic toolset + rubric tools only
+        register_rubric_tools(mcp)
+        register_resources_and_prompts(mcp) if os.getenv("SPIKE_RESOURCES") == "1" else None
+        return
 
     register_course_tools(mcp)
     register_shared_content_tools(mcp)
