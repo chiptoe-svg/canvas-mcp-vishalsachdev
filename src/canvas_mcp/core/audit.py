@@ -137,67 +137,6 @@ def log_data_access(
     _emit(event)
 
 
-def log_code_execution(
-    code_hash: str,
-    sandbox_mode: str,
-    status: str,
-    duration_sec: float | None = None,
-    error: str | None = None,
-) -> None:
-    """Log a code execution audit event.
-
-    Args:
-        code_hash: SHA-256 hash prefix of the executed code (not the raw code)
-        sandbox_mode: Sandbox mode used (disabled, local, container)
-        status: "success", "error", or "timeout"
-        duration_sec: Execution duration in seconds
-        error: Optional error message
-    """
-    if not _execution_events_enabled:
-        return
-
-    event: dict[str, Any] = {
-        "event_type": "code_execution",
-        "code_hash": code_hash,
-        "sandbox_mode": sandbox_mode,
-        "status": status,
-    }
-    if duration_sec is not None:
-        event["duration_sec"] = round(duration_sec, 3)
-    if error:
-        event["error"] = error
-
-    _emit(event)
-
-
-def log_access_change(
-    action: str,
-    oid: str,
-    *,
-    upn: str | None = None,
-    source: str = "self-service",
-) -> None:
-    """Audit an authorization-allowlist change (grant/revoke/deny).
-
-    Args:
-        action: "grant", "revoke", or "deny".
-        oid: The affected Entra object ID.
-        upn: Optional user principal name (recorded in the audit log only).
-        source: How the change was made (default the self-service email flow).
-    """
-    if not _access_events_enabled:
-        return
-    event: dict[str, Any] = {
-        "event_type": "access_change",
-        "action": action,
-        "entra_oid": oid,
-    }
-    if upn:
-        event["upn"] = upn
-    event["source"] = source
-    _emit(event)
-
-
 def reset_audit_state() -> None:
     """Reset audit module state. For testing only.
 

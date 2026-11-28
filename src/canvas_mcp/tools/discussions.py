@@ -56,6 +56,9 @@ ANNOUNCEMENT_PERMISSION_FALLBACK_WARNING = (
 )
 
 
+GROUP_MEMBERSHIP_GATE: Any = None  # spike hook 4 (student install)
+MY_GROUPS_FETCHER: Any = None
+
 def _discussion_text(message: Any) -> str:
     """A discussion post's complete text with its markup removed, never cut."""
     if not isinstance(message, str) or not message:
@@ -125,9 +128,11 @@ async def _discussion_prefix(
         # Canvas may allow sibling/self-signup group reads without membership.
         # Tool profiles do not establish the caller's role. Only explicit staff
         # permissions bypass the fresh, paginated, fail-closed membership gate.
-        from .student_groups import _require_membership
-
-        _, _, membership_error = await _require_membership(group_id)
+        # SPIKE HOOK 4: the non-staff membership gate lived in tools/student_groups.py.
+        # The faculty core fails closed; the student install would supply the gate.
+        if GROUP_MEMBERSHIP_GATE is None:
+            return "", "Error: group discussions need staff access in this build."
+        membership_error = await GROUP_MEMBERSHIP_GATE(group_id)
         if membership_error:
             return "", membership_error
 
@@ -573,9 +578,9 @@ def register_shared_discussion_tools(mcp: FastMCP) -> None:
         course_id = numeric_course_id
         member_ids: set[str] | None = None
         if not await _has_staff_group_access(course_id):
-            from .student_groups import _fetch_my_groups
-
-            memberships = await _fetch_my_groups()
+            if MY_GROUPS_FETCHER is None:
+                return "Error: group listings need staff access in this build."
+            memberships = await MY_GROUPS_FETCHER()
             if isinstance(memberships, dict):
                 return "Error: could not confirm your group memberships; nothing was read."
             member_ids = {

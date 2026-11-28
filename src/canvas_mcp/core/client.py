@@ -3,7 +3,7 @@
 import asyncio
 import re
 import weakref
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from copy import deepcopy
 from typing import Any, Final, Literal, cast
@@ -11,7 +11,6 @@ from urllib.parse import urlencode
 
 import httpx
 
-from .anonymization import anonymize_response_data, scrub_identity
 from .credentials import get_request_credentials, is_http_request_active
 from .logging import log_debug, log_error, log_warning, sanitize_url
 from .write_outcome import NO_WRITE_STATUSES, RequestFailure, WriteOutcome
@@ -100,264 +99,17 @@ def _get_request_semaphore() -> asyncio.Semaphore:
     return _request_semaphore
 
 
-def _path_segments(endpoint: str) -> list[str]:
-    """Lower-cased, query-stripped path segments of a Canvas API endpoint."""
-    path = endpoint.lower().split('?', 1)[0]
-    return [seg for seg in path.split('/') if seg]
+# SPIKE HOOK 3: response filters. The anonymization optional install would append
+# callable(result, endpoint) -> result here; the core applies them once per logical
+# response (single request, or the complete paginated set).
+RESPONSE_FILTERS: list[Callable[[Any, str], Any]] = []
 
 
-def _is_route_segment(segments: list[str], index: int) -> bool:
-    """Whether segments[index] is a route keyword rather than a user slug.
+def _apply_response_filters(result: Any, endpoint: str) -> Any:
+    for response_filter in RESPONSE_FILTERS:
+        result = response_filter(result, endpoint)
+    return result
 
-    A segment directly after 'pages' is a user-controlled page slug — e.g. a
-    page named "users" at /courses/{id}/pages/users — and must never be treated
-    as a route keyword.
-    """
-    return not (index > 0 and segments[index - 1] == 'pages')
-
-
-def _has_route_segment(segments: list[str], names: set[str]) -> bool:
-    """Whether any route (non-slug) segment matches one of `names`."""
-    return any(
-        seg in names and _is_route_segment(segments, i)
-        for i, seg in enumerate(segments)
-    )
-
-
-def _self_submission_indices(segments: list[str]) -> set[int]:
-    """Indices of 'submissions' route segments followed by the literal 'self'.
-
-    Anchored on the literal 'self' segment IMMEDIATELY after a 'submissions'
-    route segment. A looser match (e.g. 'self' anywhere in the path) would
-    recreate the #164 bypass class, where a broad short-circuit silently
-    disabled anonymization for unrelated student-data endpoints.
-    """
-    return {
-        i
-        for i, seg in enumerate(segments)
-        if seg == 'submissions'
-        and _is_route_segment(segments, i)
-        and i + 1 < len(segments)
-        and segments[i + 1] == 'self'
-    }
-
-
-# Endpoints that describe ONLY the authenticated caller. Anonymizing these
-# corrupts the caller's own identity (they would be told their name is
-# "Student_<hash>"), which is a data-integrity bug, not a privacy win: FERPA
-# protects a student's record FROM OTHERS, never from themselves.
-#
-# This is a deliberate loosening of a FERPA control, so it is an EXACT
-# full-joined-path allowlist, never a prefix or substring rule. A looser form is
-# exactly how #164/#166 happened. Notably NOT exempt (all still anonymized):
-#   users/self/observees   -> other people (the observed students)
-#   users/self/courses/... -> may embed other users
-#   courses/*/enrollments, courses/*/users -> rosters
-#   users/<other-id>/profile -> somebody else
-#   users/self/enrollments -> looks self-only by its path but is NOT. Canvas
-#       expands it with include[]=observed_users, which returns OTHER students'
-#       records on observer enrollments. This gate sees only the path and cannot
-#       see request parameters, so exempting the path would let those bypass
-#       anonymization whenever that include is present. get_my_enrollments
-#       deliberately reads /courses instead, so nothing needs this exemption.
-_SELF_ONLY_ENDPOINTS = frozenset({
-    "users/self",
-    "users/self/profile",
-})
-
-
-def _is_self_only_endpoint(segments: list[str]) -> bool:
-    """Whether the path is EXACTLY one of the caller-only endpoints."""
-    return "/".join(segments) in _SELF_ONLY_ENDPOINTS
-
-
-def _determine_data_type(endpoint: str) -> str:
-    """Determine the type of data based on the API endpoint.
-
-    Segment-aware (query string stripped, page slugs excluded) so that a
-    substring match on a user-controlled slug cannot mis-route a response into
-    the wrong typed handler.
-    """
-    segments = _path_segments(endpoint)
-
-    if _has_route_segment(segments, {'users'}):
-        return 'users'
-    if _has_route_segment(segments, {'discussion_topics', 'discussion_entries'}):
-        return 'discussions'
-    if _has_route_segment(segments, {'submissions'}):
-        return 'submissions'
-    if _has_route_segment(segments, {'assignments'}):
-        return 'assignments'
-    if _has_route_segment(segments, {'enrollments'}):
-        return 'users'  # Enrollments contain user data
-    return 'general'
-
-
-# --------------------------------------------------------------------------
-# Anonymization tiers (issue #179)
-# --------------------------------------------------------------------------
-# A single boolean could not express the two endpoint families found by the
-# #166 follow-up audit: /conversations needs the free-text half of the scrubber
-# without the name half, /pages needs the name half without the free-text half.
-# Forcing either into the all-or-nothing "full" tier costs real functionality,
-# and leaving them at "none" (the pre-#179 state) leaks PII.
-
-#: Not sensitive — response passes through untouched.
-ANONYMIZE_NONE = "none"
-
-#: Everything: recursive identity scrub + free-text redaction + the typed
-#: refinements (submission-content redaction, long-description truncation).
-ANONYMIZE_FULL = "full"
-
-#: Identity only — names/avatars/direct identifiers scrubbed, free text kept.
-ANONYMIZE_IDENTITY = "identity"
-
-#: Free text only — emails/phones redacted from bodies, direct identifiers and
-#: avatars nulled, but display names preserved.
-ANONYMIZE_FREE_TEXT = "free_text"
-
-
-def _endpoint_anonymization_mode(endpoint: str) -> str:
-    """Which anonymization tier applies to `endpoint`.
-
-    Sensitive-data checks MUST run before any safe-endpoint reasoning: almost
-    every call here is scoped /courses/{id}/..., so a '/courses' short-circuit
-    checked first silently disables anonymization for the whole codebase
-    (issue #164). Anything not matched defaults to ANONYMIZE_NONE.
-
-    The tiers are ordered most-protective-first, so a path that matches several
-    families (e.g. /courses/1/pages plus a /users segment) gets the strongest
-    treatment rather than the narrowest.
-
-    Partially gated (issue #179) — matched, but NOT at the "full" tier:
-    - /conversations, /conversations/{id} -> ANONYMIZE_FREE_TEXT. Previously
-      ungated entirely: a live call returned 97 records with student email
-      addresses inlined in `last_message`/`last_authored_message` plus
-      participant pronouns and avatars. But this is the caller's OWN inbox, so
-      the participants are their own correspondents, not third parties whose
-      records they are browsing — pseudonymising `participants[].name` would
-      make "who emailed me?" unanswerable while protecting nobody.
-    - /search/recipients -> ANONYMIZE_FREE_TEXT: the caller's Inbox address
-      book, used to find who to message, so names must survive for staff.
-      Unlike the inbox it lists everyone in a course, so the one tool that
-      reads it (tools/student_messaging.py) pseudonymises every non-staff
-      entry itself while anonymization is on, and drops them from a name
-      search (Canvas matches ``search`` against real names; the search only
-      asks the course's staff sub-contexts); otherwise it would map the user
-      IDs the FULL tier keeps back to real names. Staff names it does show sit
-      next to user IDs, and pseudonyms depend only on the user ID, so staff
-      in one course are not anonymous where they are students (documented
-      limitation, see core/anonymization.py).
-    - /pages, /courses/{id}/pages/{slug}, /courses/{id}/front_page ->
-      ANONYMIZE_IDENTITY. Previously ungated: `last_edited_by` leaked a display
-      name and avatar URL. front_page returns the same block but carries no
-      'pages' segment, so it stayed ungated after #179 until a live check found
-      it still returning display_name, pronouns and avatar_image_url. Page
-      *bodies* are deliberately exempt — instructors publish office hours,
-      contact addresses and phone numbers on course pages, and redacting those
-      would break the page's purpose.
-
-    Intentionally NOT matched at all:
-    - /groups listings — carry group names, not student names; generic
-      anonymization would mangle them. Membership goes via /groups/{id}/users,
-      which the '/users' rule covers. (/users/self/groups IS matched, by its
-      'users' segment; group records survive the full tier because
-      'group_category_id' is a non-person marker in core/anonymization.py.)
-    - COURSE /discussion_topics listings and records (incl. announcements) —
-      typically instructor-authored; student content lives under the content
-      endpoints matched below. GROUP topics (/groups/{id}/discussion_topics...)
-      ARE matched (full tier): group members author them.
-    - /submissions/self — the caller's OWN submission. Anonymizing it redacts
-      body/url/attachments, so a student cannot read back what they submitted
-      (issue #166). Only the literal 'self' sub-route is excluded; any other
-      sensitive segment in the same path still forces anonymization.
-    - the exact self-only paths in _SELF_ONLY_ENDPOINTS — the caller's OWN
-      identity (issue #171). Exact full-path match only.
-    """
-    segments = _path_segments(endpoint)
-
-    # Caller-only identity endpoints: exact-path allowlist, checked before the
-    # sensitive-segment rules because 'users' would otherwise match.
-    if _is_self_only_endpoint(segments):
-        return ANONYMIZE_NONE
-
-    # Drop only the 'submissions' segment of a /submissions/self route; every
-    # other sensitive segment keeps its effect.
-    self_indices = _self_submission_indices(segments)
-    if self_indices:
-        segments = [seg for i, seg in enumerate(segments) if i not in self_indices]
-
-    # GraphQL has a single endpoint, so its path says nothing about what the
-    # query returns. Treat every response as sensitive (fail closed).
-    if segments == ['graphql']:
-        return ANONYMIZE_FULL
-
-    # Discussion content endpoints carry student posts and names
-    if 'discussion_topics' in segments and _has_route_segment(
-        segments, {'entries', 'view', 'entry_list', 'replies'}
-    ):
-        return ANONYMIZE_FULL
-
-    # Group discussion topics (and group announcements, which are topics) are
-    # written by group members: any student in the group can start one, so the
-    # topic record's message, user_name and author block are student data. This
-    # is the rule that protects the discussion tools' group_id path.
-    if 'discussion_topics' in segments and _has_route_segment(segments, {'groups'}):
-        return ANONYMIZE_FULL
-
-    # Endpoints whose responses contain student records
-    if _has_route_segment(segments, {'users', 'submissions', 'enrollments', 'analytics', 'memberships'}):
-        return ANONYMIZE_FULL
-
-    # /search/recipients is the Inbox address book: the people the caller may
-    # message, with their names and shared courses. Pseudonymising every name
-    # here would make "what is my instructor's user ID?" unanswerable, so the
-    # tier keeps names and nulls avatars and direct identifiers; the caller
-    # (student_messaging._display_name) pseudonymises non-staff entries, per
-    # course, because the address book is a full roster. Exact path, not a
-    # 'search' prefix.
-    if _has_route_segment(segments, {'conversations'}) or segments == ['search', 'recipients']:
-        return ANONYMIZE_FREE_TEXT
-
-    # 'front_page' is a page too and returns the same last_edited_by block, but
-    # its path carries no 'pages' segment, so it slipped the slug rule and stayed
-    # ungated after #179. Unlike a page slug, 'front_page' is a fixed Canvas
-    # route word and cannot be user-controlled, so matching it needs no
-    # escalation guard.
-    if _has_route_segment(segments, {'pages'}) or 'front_page' in segments:
-        return ANONYMIZE_IDENTITY
-
-    return ANONYMIZE_NONE
-
-
-def _should_anonymize_endpoint(endpoint: str) -> bool:
-    """Whether `endpoint` gets any anonymization at all.
-
-    Thin boolean view over :func:`_endpoint_anonymization_mode`. Callers that
-    need to know *which* treatment applies must use the mode function; this one
-    only answers "is this endpoint gated".
-    """
-    return _endpoint_anonymization_mode(endpoint) != ANONYMIZE_NONE
-
-
-def _anonymize_for_endpoint(result: Any, endpoint: str) -> tuple[Any, str]:
-    """Apply `endpoint`'s anonymization tier to a Canvas response.
-
-    Returns the (possibly rewritten) payload plus a short label for debug
-    logging. The identity/free_text tiers deliberately skip the typed
-    refinements in ``_apply_type_refinements``: those exist for submission and
-    assignment records, which neither /conversations nor /pages returns.
-    """
-    mode = _endpoint_anonymization_mode(endpoint)
-
-    if mode == ANONYMIZE_FULL:
-        data_type = _determine_data_type(endpoint)
-        return anonymize_response_data(result, data_type), data_type
-    if mode == ANONYMIZE_IDENTITY:
-        return scrub_identity(result, scrub_text=False), mode
-    if mode == ANONYMIZE_FREE_TEXT:
-        return scrub_identity(result, scrub_display_names=False), mode
-    return result, mode
 
 
 def _get_http_client() -> httpx.AsyncClient:
@@ -658,14 +410,8 @@ async def make_canvas_request(
                         _pagination["current"] = str(response.request.url)
                         _pagination["next"] = response.links.get("next", {}).get("url")
 
-                    # Apply anonymization if enabled and this endpoint contains student data
-                    # Skip if explicitly requested (e.g., from paginated fetcher that will anonymize the full result)
-                    if not skip_anonymization and config.enable_data_anonymization:
-                        result, applied = _anonymize_for_endpoint(result, endpoint)
-
-                        # Log anonymization for debugging (if enabled)
-                        if config.anonymization_debug and applied != ANONYMIZE_NONE:
-                            log_debug(f"Applied {applied} anonymization to {endpoint}")
+                    if not skip_anonymization:
+                        result = _apply_response_filters(result, endpoint)
 
                     # Audit: log successful data access
                     log_data_access(method, endpoint, "success")
@@ -894,14 +640,7 @@ async def fetch_all_paginated_results(
     else:
         return {"error": f"Pagination exceeded {MAX_PAGINATION_PAGES} pages; no partial result returned"}
 
-    # Apply anonymization to the complete result set if needed
-    from .config import get_config
-    config = get_config()
-
-    if not skip_anonymization and config.enable_data_anonymization:
-        all_results, applied = _anonymize_for_endpoint(all_results, endpoint)
-
-        if config.anonymization_debug and applied != ANONYMIZE_NONE:
-            log_debug(f"Applied {applied} anonymization to paginated results from {endpoint}")
+    if not skip_anonymization:
+        all_results = _apply_response_filters(all_results, endpoint)
 
     return all_results
