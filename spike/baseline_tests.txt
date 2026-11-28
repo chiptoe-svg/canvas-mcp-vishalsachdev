@@ -1,0 +1,169 @@
+/Users/admin/projects/canvas-mcp-upstream/spike/venv/lib/python3.12/site-packages/pytest_asyncio/plugin.py:306: PytestDeprecationWarning: The configuration option "asyncio_default_fixture_loop_scope" is unset.
+The event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to "function" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: "function", "class", "module", "package", "session". Set it to "fixture-scope" to keep the current behavior.
+
+  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))
+........................................................................ [  1%]
+........................................................................ [  3%]
+........................................................................ [  4%]
+........................................................................ [  6%]
+........................................................................ [  7%]
+...................................................................FF... [  9%]
+........................................................................ [ 10%]
+........................................................................ [ 12%]
+........................................................................ [ 13%]
+........................................................................ [ 15%]
+..................s...ss....s....s...s.sss.............................. [ 17%]
+........................................................................ [ 18%]
+.............sss..ss...s..s............................................. [ 20%]
+...........................ss...s....................................... [ 21%]
+........................................................................ [ 23%]
+........................................................................ [ 24%]
+........................................................................ [ 26%]
+........................................................................ [ 27%]
+........................................................................ [ 29%]
+........................................................................ [ 30%]
+........................................................................ [ 32%]
+........................................................................ [ 34%]
+........................................................................ [ 35%]
+.......................................s........s....................... [ 37%]
+.................................s........................s............. [ 38%]
+........sss..ss......................................................... [ 40%]
+........................................................................ [ 41%]
+.....................................s.................................. [ 43%]
+........................................................................ [ 44%]
+..................................................F..................... [ 46%]
+........................................................................ [ 47%]
+........................................................................ [ 49%]
+........................................................................ [ 51%]
+........................................................................ [ 52%]
+........................................................................ [ 54%]
+........................................................................ [ 55%]
+........................................................................ [ 57%]
+........................................................................ [ 58%]
+........................................................................ [ 60%]
+........................................................................ [ 61%]
+........................................................................ [ 63%]
+........................................................................ [ 64%]
+........................................................................ [ 66%]
+........................................................................ [ 68%]
+........................................................................ [ 69%]
+........................................................................ [ 71%]
+........................................................................ [ 72%]
+........................................................................ [ 74%]
+........................................................................ [ 75%]
+........................................................................ [ 77%]
+........................................................................ [ 78%]
+........................................................................ [ 80%]
+........................................................................ [ 81%]
+........................................................................ [ 83%]
+........................................................................ [ 85%]
+........................................................................ [ 86%]
+........................................................................ [ 88%]
+........................................................................ [ 89%]
+........................................................................ [ 91%]
+........................................................................ [ 92%]
+........................................................................ [ 94%]
+........................................................................ [ 95%]
+........................................................................ [ 97%]
+........................................................................ [ 98%]
+.................................................                        [100%]
+=================================== FAILURES ===================================
+_ test_malformed_accessibility_input_finishes[_check_content_accessibility('<table>' * 50_000, 'page', 7, 'Synthetic')] _
+
+expression = "_check_content_accessibility('<table>' * 50_000, 'page', 7, 'Synthetic')"
+
+    @pytest.mark.parametrize("expression", [
+        "_check_content_accessibility('<span style=\"color:' + 'a' * 300_000, 'page', 7, 'Synthetic')",
+        "_extract_violations_from_html('WCAG 1.1.1\\npage ' + '<' * 300_000)",
+        "_check_content_accessibility('<img style=\"' * 10_000, 'page', 7, 'Synthetic')",
+        "_check_content_accessibility('<a href=\"a.pdf\">' * 50_000, 'page', 7, 'Synthetic')",
+        "_check_content_accessibility('<table>' * 50_000, 'page', 7, 'Synthetic')",
+        "_fix_orange_contrast('style=\"' + 'background-color:#ff5f05;' * 25_000)",
+    ])
+    def test_malformed_accessibility_input_finishes(expression):
+        result = subprocess.run(
+            [sys.executable, "-c", "from canvas_mcp.tools.accessibility import "
+             "_check_content_accessibility, _extract_violations_from_html, _fix_orange_contrast; " + expression],
+            capture_output=True, text=True, encoding="utf-8", timeout=8,
+        )
+>       assert result.returncode == 0, result.stderr
+E       AssertionError: Traceback (most recent call last):
+E           File "<string>", line 1, in <module>
+E           File "/Users/admin/projects/canvas-mcp-upstream/src/canvas_mcp/tools/__init__.py", line 3, in <module>
+E             from .accessibility import register_accessibility_tools
+E           File "/Users/admin/projects/canvas-mcp-upstream/src/canvas_mcp/tools/accessibility.py", line 17, in <module>
+E           File "/Users/admin/projects/canvas-mcp-upstream/src/canvas_mcp/core/__init__.py", line 3, in <module>
+E             from .cache import (
+E           File "/Users/admin/projects/canvas-mcp-upstream/src/canvas_mcp/core/cache.py", line 9, in <module>
+E             from .client import fetch_all_paginated_results, make_canvas_request
+E           File "/Users/admin/projects/canvas-mcp-upstream/src/canvas_mcp/core/client.py", line 14, in <module>
+E             from .anonymization import anonymize_response_data, scrub_identity
+E         ModuleNotFoundError: No module named 'canvas_mcp.core.anonymization'
+E         
+E       assert 1 == 0
+E        +  where 1 = CompletedProcess(args=['/Users/admin/projects/canvas-mcp-upstream/spike/base/../venv/bin/python', '-c', "from canvas_m...ort anonymize_response_data, scrub_identity\nModuleNotFoundError: No module named \'canvas_mcp.core.anonymization\'\n').returncode
+
+tests/security/test_accessibility_processing.py:32: AssertionError
+_ test_malformed_accessibility_input_finishes[_fix_orange_contrast('style="' + 'background-color:#ff5f05;' * 25_000)] _
+
+expression = '_fix_orange_contrast(\'style="\' + \'background-color:#ff5f05;\' * 25_000)'
+
+    @pytest.mark.parametrize("expression", [
+        "_check_content_accessibility('<span style=\"color:' + 'a' * 300_000, 'page', 7, 'Synthetic')",
+        "_extract_violations_from_html('WCAG 1.1.1\\npage ' + '<' * 300_000)",
+        "_check_content_accessibility('<img style=\"' * 10_000, 'page', 7, 'Synthetic')",
+        "_check_content_accessibility('<a href=\"a.pdf\">' * 50_000, 'page', 7, 'Synthetic')",
+        "_check_content_accessibility('<table>' * 50_000, 'page', 7, 'Synthetic')",
+        "_fix_orange_contrast('style=\"' + 'background-color:#ff5f05;' * 25_000)",
+    ])
+    def test_malformed_accessibility_input_finishes(expression):
+        result = subprocess.run(
+            [sys.executable, "-c", "from canvas_mcp.tools.accessibility import "
+             "_check_content_accessibility, _extract_violations_from_html, _fix_orange_contrast; " + expression],
+            capture_output=True, text=True, encoding="utf-8", timeout=8,
+        )
+>       assert result.returncode == 0, result.stderr
+E       AssertionError: Traceback (most recent call last):
+E           File "<string>", line 1, in <module>
+E           File "/Users/admin/projects/canvas-mcp-upstream/src/canvas_mcp/tools/__init__.py", line 3, in <module>
+E             from .accessibility import register_accessibility_tools
+E         ModuleNotFoundError: No module named 'canvas_mcp.tools.accessibility'
+E         
+E       assert 1 == 0
+E        +  where 1 = CompletedProcess(args=['/Users/admin/projects/canvas-mcp-upstream/spike/base/../venv/bin/python', '-c', 'from canvas_m...bility import register_accessibility_tools\nModuleNotFoundError: No module named \'canvas_mcp.tools.accessibility\'\n').returncode
+
+tests/security/test_accessibility_processing.py:32: AssertionError
+__ test_unterminated_author_text_finishes_without_suffix_rescanning[program2] __
+
+program = "from canvas_mcp.core.anonymization import scrub_free_text; text = 'a.' * 150_000; assert scrub_free_text(text) == text"
+
+    @pytest.mark.parametrize("program", [
+        "from canvas_mcp.tools.courses import strip_html_tags; "
+        "text = '<' * 300_000; assert strip_html_tags(text) == text",
+        "from canvas_mcp.tools.courses import strip_html_tags; "
+        "assert strip_html_tags('<style>' * 30_000) == ''",
+        "from canvas_mcp.core.anonymization import scrub_free_text; "
+        "text = 'a.' * 150_000; assert scrub_free_text(text) == text",
+        "from canvas_mcp.tools.discussions import _discussion_text; "
+        "text = '<' * 300_000; assert _discussion_text(text) == text",
+    ])
+    def test_unterminated_author_text_finishes_without_suffix_rescanning(program):
+        result = subprocess.run(
+            [sys.executable, "-c", program], capture_output=True, text=True,
+            encoding="utf-8", timeout=8,
+        )
+>       assert result.returncode == 0, result.stderr
+E       AssertionError: Traceback (most recent call last):
+E           File "<string>", line 1, in <module>
+E         ModuleNotFoundError: No module named 'canvas_mcp.core.anonymization'
+E         
+E       assert 1 == 0
+E        +  where 1 = CompletedProcess(args=['/Users/admin/projects/canvas-mcp-upstream/spike/base/../venv/bin/python', '-c', "from canvas_m...t):\n  File "<string>", line 1, in <module>\nModuleNotFoundError: No module named \'canvas_mcp.core.anonymization\'\n').returncode
+
+tests/security/test_text_processing_cost.py:32: AssertionError
+=========================== short test summary info ============================
+FAILED tests/security/test_accessibility_processing.py::test_malformed_accessibility_input_finishes[_check_content_accessibility('<table>' * 50_000, 'page', 7, 'Synthetic')]
+FAILED tests/security/test_accessibility_processing.py::test_malformed_accessibility_input_finishes[_fix_orange_contrast('style="' + 'background-color:#ff5f05;' * 25_000)]
+FAILED tests/security/test_text_processing_cost.py::test_unterminated_author_text_finishes_without_suffix_rescanning[program2]
+3 failed, 4625 passed, 29 skipped in 89.33s (0:01:29)
+exit=1

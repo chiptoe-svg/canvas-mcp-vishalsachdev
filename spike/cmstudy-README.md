@@ -1,0 +1,1 @@
+Rerun: `cd <this dir> && uv venv --python 3.12 venv && uv pip install --python venv/bin/python ../cm && venv/bin/python bench.py 20` (size probe: `venv/bin/python probe_size.py`). Uses only a local fake Canvas on 127.0.0.1, a dummy token, and canvas_api_guard.py read-only (override path with GUARD=...).
