@@ -1230,7 +1230,8 @@ def register_rubric_tools(mcp: FastMCP) -> None:
                 grade or narrates that grading happened.
             replace_existing: Replace a grade the student already has (default:
                 False). Unless this is True, nothing is submitted if the
-                student already has a score or is excused. A score Canvas
+                student already has a score, a rubric assessment or an
+                excusal. A score Canvas
                 entered itself, with no grader, once the student has submitted
                 after it is replaced either way and reported. Set it
                 only after the instructor agrees to replace the grade.

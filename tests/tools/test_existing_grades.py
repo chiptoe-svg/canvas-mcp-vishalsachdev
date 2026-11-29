@@ -26,6 +26,21 @@ class TestExistingGrade:
         assert grade["replaceable"] is False
         assert "score 7, entered by a person" in grade["description"]
 
+    @pytest.mark.parametrize("assessment", [{"a": {"points": 3}}, {"a": {"comments": "started"}}])
+    def test_a_rubric_assessment_with_no_score_is_protected(self, assessment):
+        grade = existing_grade({"score": None, "rubric_assessment": assessment})
+        assert grade["replaceable"] is False and "rubric assessment" in grade["description"]
+
+    @pytest.mark.parametrize("assessment", [None, {}])
+    def test_an_empty_rubric_assessment_is_nothing_to_replace(self, assessment):
+        assert existing_grade({"score": None, "rubric_assessment": assessment}) is None
+
+    def test_a_placeholder_score_with_a_rubric_assessment_is_protected(self):
+        grade = existing_grade({**PLACEHOLDER_ZERO, "rubric_assessment": {"a": {"comments": "TA note"}}})
+        assert grade["replaceable"] is False
+        assert "score 0, entered by Canvas" in grade["description"]
+        assert "with a rubric assessment" in grade["description"]
+
     def test_excused_is_protected(self):
         assert existing_grade({"excused": True, "score": None})["replaceable"] is False
 
@@ -67,9 +82,11 @@ class TestExistingGrade:
         assert "entered by Canvas" in existing_grade({**TA_GRADE, "grader_id": grader})["description"]
 
 
-def _records(by_user):
+def _records(by_user, later=None):
     async def fetch(endpoint, params=None, **kwargs):
         fetch.calls.append((endpoint, params))
+        if later and len(fetch.calls) > 1:      # what Canvas holds after the first read
+            by_user.update(later)
         if isinstance(by_user, dict) and "error" in by_user:
             return by_user
         return [{"user_id": int(uid), "assignment_id": 2, **sub} for uid, sub in by_user.items()]
@@ -77,13 +94,13 @@ def _records(by_user):
     return fetch
 
 
-async def _run(tool, args, current, response=None):
+async def _run(tool, args, current, response=None, later=None):
     """Call a grading tool with these current grades; return (text, puts, reads)."""
     module = "assignments" if tool == "bulk_grade_submissions" else "rubrics"
     mcp = FastMCP("test")
     (register_educator_assignment_tools if module == "assignments" else register_rubric_tools)(mcp)
     assignment = {"use_rubric_for_grading": True, "rubric": [{"id": "a"}]}
-    fetch = _records(current)
+    fetch = _records(current, later)
     with patch(f"canvas_mcp.tools.{module}.make_canvas_request", new_callable=AsyncMock) as req, \
          patch(f"canvas_mcp.tools.{module}.get_course_id", new_callable=AsyncMock, return_value="1"), \
          patch(f"canvas_mcp.tools.{module}.get_course_code", new_callable=AsyncMock, return_value="TEST"), \
@@ -147,8 +164,53 @@ class TestBulkGrading:
     async def test_reads_only_this_assignment_for_these_students(self):
         _, _, reads = await _run("bulk_grade_submissions", _bulk({"3": {"grade": 9}, "0004": {"grade": 8}}),
                                  {"3": {"score": None}, "4": {"score": None}})
-        assert reads == [("/courses/1/students/submissions",
-                          {"assignment_ids[]": ["2"], "student_ids[]": ["3", "0004"], "per_page": 100})]
+        assert reads[0] == ("/courses/1/students/submissions",
+                            {"assignment_ids[]": ["2"], "student_ids[]": ["3", "0004"],
+                             "include[]": ["rubric_assessment"], "per_page": 100})
+        assert all(endpoint == "/courses/1/students/submissions" and params["assignment_ids[]"] == ["2"]
+                   for endpoint, params in reads)
+
+    @pytest.mark.asyncio
+    async def test_an_assessment_with_no_score_stops_the_run(self):
+        text, puts, _ = await _run("bulk_grade_submissions", _bulk({"3": {"grade": 9}, "4": {"grade": 8}}),
+                                   {"3": {"score": None},
+                                    "4": {"score": None, "rubric_assessment": {"a": {"points": 3}}}})
+        assert puts == []
+        assert "User 4: a rubric assessment with no score" in text
+
+    @pytest.mark.asyncio
+    async def test_a_grade_entered_during_the_run_is_not_replaced(self):
+        """Each student is read again just before their write; the first read can be minutes old."""
+        text, puts, reads = await _run("bulk_grade_submissions",
+                                       _bulk({"3": {"grade": 9}, "4": {"grade": 8}}, rate_limit_delay=0),
+                                       {"3": {"score": None}, "4": {"score": None}}, later={"4": TA_GRADE})
+        assert [c.args[1].rsplit("/", 1)[-1] for c in puts] == ["3"]
+        assert "User 4" in text and "entered after this run started" in text
+        assert "score 7, entered by a person" in text
+
+    @pytest.mark.asyncio
+    async def test_a_grade_replaced_during_the_run_is_named_from_the_latest_read(self):
+        text, puts, _ = await _run("bulk_grade_submissions",
+                                   _bulk({"3": {"grade": 9}, "4": {"grade": 8}}, rate_limit_delay=0,
+                                         replace_existing=True),
+                                   {"3": {"score": None}, "4": {"score": None}}, later={"4": TA_GRADE})
+        assert len(puts) == 2
+        assert "User 4: Graded (replaces score 7, entered by a person" in text
+
+    @pytest.mark.asyncio
+    async def test_a_placeholder_score_with_an_assessment_stops_the_run(self):
+        text, puts, _ = await _run(
+            "bulk_grade_submissions", _bulk({"3": {"rubric_assessment": {"a": {"points": 5}}}}),
+            {"3": {**PLACEHOLDER_ZERO, "rubric_assessment": {"a": {"points": 2}}}})
+        assert puts == [] and "with a rubric assessment" in text
+
+    @pytest.mark.asyncio
+    async def test_a_failed_reread_sends_nothing_for_that_student(self):
+        current = {"3": {"score": None}}
+        fetch_error = {"error": "HTTP error: 500"}
+        text, puts, _ = await _run("bulk_grade_submissions", _bulk({"3": {"grade": 9}}, rate_limit_delay=0),
+                                   current, later=fetch_error)
+        assert puts == [] and "User 3" in text and "not graded" in text
 
     @pytest.mark.asyncio
     async def test_large_class_is_read_in_chunks_canvas_accepts(self):
@@ -156,8 +218,10 @@ class TestBulkGrading:
         text, puts, reads = await _run("bulk_grade_submissions",
                                        _bulk({u: {"grade": 9} for u in ids}, max_concurrent=50, rate_limit_delay=0),
                                        {u: {"score": None} for u in ids})
-        assert [len(params["student_ids[]"]) for _, params in reads] == [100, 20]
-        assert sum((params["student_ids[]"] for _, params in reads), []) == ids
+        first = reads[:2]                       # then one re-read per student before each write
+        assert [len(params["student_ids[]"]) for _, params in first] == [100, 20]
+        assert sum((params["student_ids[]"] for _, params in first), []) == ids
+        assert sorted(params["student_ids[]"][0] for _, params in reads[2:]) == sorted(ids)
         assert len(puts) == 120
 
 
@@ -169,6 +233,20 @@ class TestGradeWithRubric:
         text, puts, _ = await _run("grade_with_rubric", self.ARGS, {"3": TA_GRADE})
         assert puts == []
         assert "User 3: score 7, entered by a person" in text
+
+    @pytest.mark.asyncio
+    async def test_an_assessment_with_no_score_is_not_replaced(self):
+        text, puts, reads = await _run("grade_with_rubric", self.ARGS,
+                                       {"3": {"score": None, "rubric_assessment": {"a": {"points": 1}}}})
+        assert puts == []
+        assert "User 3: a rubric assessment with no score" in text
+        assert reads[0][1]["include[]"] == ["rubric_assessment"]
+
+    @pytest.mark.asyncio
+    async def test_a_placeholder_score_with_an_assessment_is_not_replaced(self):
+        text, puts, _ = await _run("grade_with_rubric", self.ARGS,
+                                   {"3": {**PLACEHOLDER_ZERO, "rubric_assessment": {"a": {"points": 2}}}})
+        assert puts == [] and "with a rubric assessment" in text
 
     @pytest.mark.asyncio
     async def test_replace_existing_reports_what_it_replaced(self):

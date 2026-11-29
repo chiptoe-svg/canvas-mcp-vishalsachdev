@@ -54,11 +54,19 @@ def existing_grade(submission: dict[str, Any]) -> dict[str, Any] | None:
         return {"description": "excused", "replaceable": False}
     score = submission.get("score")
     if score is None:
+        # A criterion scored or commented on, with no overall score yet, is
+        # still someone's work: a rubric write replaces the whole assessment.
+        if submission.get("rubric_assessment"):
+            return {"description": "a rubric assessment with no score", "replaceable": False}
         return None
     by = "a person" if _entered_by_person(submission) else "Canvas"
     graded_at = submission.get("graded_at")
     description = f"score {score}, entered by {by}" + (f" at {graded_at}" if graded_at else "")
     reason = _placeholder_reason(submission)
+    if submission.get("rubric_assessment"):
+        # Someone's criterion scores or comments sit beside Canvas's score.
+        description += ", with a rubric assessment"
+        reason = None
     if reason:
         description += f"; replaceable because {reason}"
     return {"description": description, "replaceable": reason is not None}
@@ -78,7 +86,8 @@ async def read_existing_grades(
         page = await fetch_all_paginated_results(
             f"/courses/{course_id}/students/submissions",
             {"assignment_ids[]": [assignment_id],
-             "student_ids[]": user_ids[start:start + STUDENTS_PER_READ], "per_page": 100},
+             "student_ids[]": user_ids[start:start + STUDENTS_PER_READ],
+             "include[]": ["rubric_assessment"], "per_page": 100},
         )
         if not isinstance(page, list):
             return "Could not read the current grades"
