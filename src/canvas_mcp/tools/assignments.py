@@ -1347,8 +1347,10 @@ def register_educator_assignment_tools(mcp: FastMCP) -> None:
             rate_limit_delay: Delay between batches in seconds (default: 1.0)
             replace_existing: Replace grades students already have (default:
                 False). The tool reads current grades first and, unless this is
-                True, submits nothing if any student already has a score or is
-                excused. A score Canvas entered itself, with no grader, once
+                True, submits nothing if any student already has a score, a
+                rubric assessment or an excusal. Each student is read again
+                just before their write, and one who gained a grade since is
+                skipped. A score Canvas entered itself, with no grader, once
                 the student has submitted after it (such as a missing-work
                 zero before late work arrived) is replaced either way and
                 reported. Set
@@ -1493,6 +1495,24 @@ def register_educator_assignment_tools(mcp: FastMCP) -> None:
                         "error": "Must provide either rubric_assessment or grade"
                     }
 
+                # The first read can be minutes old by the time a large run
+                # reaches this student, so read their grade again before
+                # writing. Nothing is sent if that fails or a grade appeared.
+                latest = await read_existing_grades(course_id, assignment_id_str, [user_id])
+                if isinstance(latest, str):
+                    return {
+                        "status": "failed",
+                        "user_id": user_id,
+                        "error": f"{latest}; not graded",
+                    }
+                current = latest[user_id]
+                if current and not current["replaceable"] and not replace_existing:
+                    return {
+                        "status": "failed",
+                        "user_id": user_id,
+                        "error": f"not graded: {current['description']}, entered after this run started",
+                    }
+
                 # Submit the grade
                 response = await make_canvas_request(
                     "put",
@@ -1520,7 +1540,7 @@ def register_educator_assignment_tools(mcp: FastMCP) -> None:
                 return {
                     "status": "success",
                     "user_id": user_id,
-                    "message": "Graded" + replacement_note(existing[user_id]),
+                    "message": "Graded" + replacement_note(current),
                     "grade": response.get("grade", "N/A")
                 }
 
