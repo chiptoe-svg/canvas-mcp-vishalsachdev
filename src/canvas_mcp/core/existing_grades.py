@@ -28,15 +28,25 @@ def _instant(value: Any) -> datetime | None:
     return parsed if parsed.tzinfo else None
 
 
-def _entered_by_person(submission: dict[str, Any]) -> bool:
-    """A positive grader_id is a person; null or negative (a quiz) is Canvas."""
+def _grader(submission: dict[str, Any]) -> str:
+    """Who Canvas says entered the score. Canvas documents grader_id as
+    positive for a person, the negative of a quiz or LTI tool id when a
+    process graded the work, and null when nobody did."""
     grader = submission.get("grader_id")
-    return isinstance(grader, int) and not isinstance(grader, bool) and grader > 0
+    if grader is None:
+        return "Canvas"
+    if isinstance(grader, int) and not isinstance(grader, bool) and grader != 0:
+        return "a person" if grader > 0 else "a quiz or external tool"
+    return "an unrecognised grader"
 
 
 def _placeholder_reason(submission: dict[str, Any]) -> str | None:
-    """Why Canvas's own score may be replaced, or None if it may not."""
-    if _entered_by_person(submission):
+    """Why Canvas's own score may be replaced, or None if it may not.
+
+    Only a score with no grader at all qualifies. A quiz or external tool
+    scored the student's actual work, so its score needs replace_existing.
+    """
+    if _grader(submission) != "Canvas":
         return None
     if submission.get("grade_matches_current_submission") is False:
         return "it was entered before the student's current submission"
@@ -59,7 +69,7 @@ def existing_grade(submission: dict[str, Any]) -> dict[str, Any] | None:
         if submission.get("rubric_assessment"):
             return {"description": "a rubric assessment with no score", "replaceable": False}
         return None
-    by = "a person" if _entered_by_person(submission) else "Canvas"
+    by = _grader(submission)
     graded_at = submission.get("graded_at")
     description = f"score {score}, entered by {by}" + (f" at {graded_at}" if graded_at else "")
     reason = _placeholder_reason(submission)

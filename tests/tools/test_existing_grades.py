@@ -77,9 +77,22 @@ class TestExistingGrade:
     def test_other_scores_stay_protected(self, change):
         assert existing_grade({**PLACEHOLDER_ZERO, **change})["replaceable"] is False
 
-    @pytest.mark.parametrize("grader", [None, -17, True, "42"])
-    def test_only_a_positive_grader_id_is_a_person(self, grader):
-        assert "entered by Canvas" in existing_grade({**TA_GRADE, "grader_id": grader})["description"]
+    @pytest.mark.parametrize("grader,by", [
+        (None, "entered by Canvas"), (-17, "entered by a quiz or external tool"),
+        (True, "entered by an unrecognised grader"), ("42", "entered by an unrecognised grader"),
+    ])
+    def test_only_a_positive_grader_id_is_a_person(self, grader, by):
+        assert by in existing_grade({**TA_GRADE, "grader_id": grader})["description"]
+
+    @pytest.mark.parametrize("grader", [-17, True, "42", 0])
+    @pytest.mark.parametrize("stale", [
+        {"score": 7, "grade_matches_current_submission": False},   # scored, then resubmitted
+        PLACEHOLDER_ZERO,                                           # even the late-zero shape
+    ])
+    def test_only_a_score_with_no_grader_at_all_is_a_placeholder(self, grader, stale):
+        """A quiz or tool scored real work; only Canvas's own stand-in may be replaced unasked."""
+        assert existing_grade({**stale, "grader_id": grader})["replaceable"] is False
+        assert existing_grade({**stale, "grader_id": None})["replaceable"] is True
 
 
 def _records(by_user, later=None):
@@ -144,6 +157,14 @@ class TestBulkGrading:
                                    {"3": PLACEHOLDER_ZERO})
         assert len(puts) == 1
         assert "replaces score 0, entered by Canvas" in text
+
+    @pytest.mark.asyncio
+    async def test_a_quiz_or_tool_grade_stops_the_run(self):
+        text, puts, _ = await _run(
+            "bulk_grade_submissions", _bulk({"3": {"grade": 9}}),
+            {"3": {"score": 8.5, "grader_id": -42, "grade_matches_current_submission": False}})
+        assert puts == []
+        assert "User 3: score 8.5, entered by a quiz or external tool" in text
 
     @pytest.mark.asyncio
     async def test_dry_run_shows_the_replacement(self):
