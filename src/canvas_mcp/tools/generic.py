@@ -10,7 +10,7 @@ tokens), core.write_outcome (dispatch evidence), core.guarded_edit._same_value (
 comparison) and core.untrusted_content.fence_untrusted (read output fencing).
 
 New here: the path lock (relative /api/v1 paths only, no percent-encoding, credential
-endpoint deny list), field projection, the preview store, and the read-back report.
+endpoint deny list, no as_user_id masquerading), field projection, the preview store, and the read-back report.
 """
 
 import json
@@ -34,7 +34,13 @@ DENIED_PATHS = (
     re.compile(r"^/(accounts/[^/]+/)?developer_keys([/.]|$)"),
     re.compile(r"^/login([/.]|$)"),
     re.compile(r"^/inst_access_tokens([/.]|$)"),
+    re.compile(r"^/jwts([/.]|$)"),
+    re.compile(r"^/(accounts|users)/[^/]+/logins([/.]|$)"),
+    re.compile(r"^/users/[^/]+/communication_channels([/.]|$)"),   # a new channel can reset a password
+    re.compile(r"^/accounts/[^/]+/(admins|authentication_providers|external_tools|"
+               r"lti_registrations|sis_imports)([/.]|$)"),
 )
+MASQUERADE_PARAM = "as_user_id"     # acting as another user is never something the model may choose
 
 _GUARD = ConfirmationGuard(ttl_seconds=600, nothing_done="Nothing was sent.")
 _PREVIEWS: dict[str, dict[str, Any]] = {}
@@ -72,6 +78,12 @@ def normalize_path(path: Any) -> str:
     if any(rule.match(npath) for rule in DENIED_PATHS):
         raise Refused(f"{npath} is refused: it can create or reveal credentials")
     return npath
+
+
+def refuse_masquerade(params: Any) -> None:
+    if isinstance(params, dict) and any(
+            str(key).split("[")[0].strip().lower() == MASQUERADE_PARAM for key in params):
+        raise Refused(f"{MASQUERADE_PARAM} is not allowed: this server acts only as the token's own user")
 
 
 def project(data: Any, fields: list[str] | None) -> Any:
@@ -140,6 +152,7 @@ def register_generic_tools(mcp: FastMCP) -> None:
         """
         try:
             npath = normalize_path(path)
+            refuse_masquerade(query)
             project(None, fields)
         except Refused as err:
             return _refused(str(err))
@@ -169,6 +182,7 @@ def register_generic_tools(mcp: FastMCP) -> None:
             verb = (method or "").upper()
             if verb not in WRITE_METHODS:
                 raise Refused("method must be one of " + ", ".join(WRITE_METHODS))
+            refuse_masquerade(body)
             if verb == "DELETE":
                 if body not in (None, {}):
                     raise Refused("DELETE takes no body")

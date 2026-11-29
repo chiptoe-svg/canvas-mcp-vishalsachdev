@@ -39,7 +39,11 @@ async def test_read_object_list_fields_and_pages(call, fake):
 
 @pytest.mark.parametrize("path", ["https://evil.example/api/v1/courses", "//evil.example/x", "courses/../accounts/1",
     "courses/%2e%2e/x", "courses/1?as_user_id=2", "api/graphql", "users/self/tokens", "users/self/tokens.json",
-    "accounts/1/developer_keys", "login/session_token", "courses//1", "cour ses"])
+    "accounts/1/developer_keys", "login/session_token", "courses//1", "cour ses",
+    "jwts", "jwts/refresh", "users/5/logins", "accounts/1/logins", "accounts/1/logins.json",
+    "accounts/1/authentication_providers", "accounts/1/admins", "accounts/1/external_tools",
+    "accounts/1/lti_registrations", "accounts/1/sis_imports", "users/5/communication_channels",
+    "users/self/communication_channels/email/a@b.c"])
 async def test_path_lock_sends_nothing(call, fake, path):
     before = len(log(fake))
     for name, args in (("canvas_read", {"path": path}), ("canvas_prepare_write", {"method": "PUT", "path": path, "body": {"a": 1}})):
@@ -89,6 +93,18 @@ async def test_unexposed_field_is_not_called_verified(call, fake):
     prep = await call("canvas_prepare_write", method="PUT", path="courses/1/assignments/8", body={"assignment": {"name": "HW 8", "notify_of_update": True}})
     out = await call("canvas_apply_write", preview_id=prep["preview_id"])
     assert out["outcome"] == "uncertain" and "not exposed: assignment.notify_of_update" in out["error"]
+
+@pytest.mark.parametrize("args", [
+    ("canvas_read", {"path": "courses/1", "query": {"as_user_id": 2}}),
+    ("canvas_read", {"path": "courses/1", "query": {"AS_USER_ID": "sis_user_id:x"}}),
+    ("canvas_prepare_write", {"method": "PUT", "path": "courses/1/assignments/7", "body": {"as_user_id": 2, "assignment": {"name": "n"}}}),
+    ("canvas_prepare_write", {"method": "POST", "path": "courses/1/assignments", "body": {"assignment": {"name": "n"}, "As_User_Id": 2}}),
+])
+async def test_masquerading_is_refused_and_sends_nothing(call, fake, args):
+    before = len(log(fake))
+    out = await call(args[0], **args[1])
+    assert out["ok"] is False and out["outcome"] == "refused" and "as_user_id" in out["error"]
+    assert len(log(fake)) == before
 
 async def test_bad_methods_and_bodies(call, fake):
     for args in ({"method": "PATCH", "path": "courses/1", "body": {"a": 1}}, {"method": "GET", "path": "courses/1"},
